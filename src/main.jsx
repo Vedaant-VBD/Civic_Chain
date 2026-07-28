@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   AlertTriangle,
@@ -33,6 +33,7 @@ import {
   Waves,
   X
 } from "lucide-react";
+import { evaluateReport } from "./lib/verification.js";
 import "./styles.css";
 
 const categories = [
@@ -52,6 +53,8 @@ const seedReports = [
     city: "Delhi",
     ward: "Ward 11",
     location: "Rajiv Chowk Metro Gate 4",
+    latitude: 28.6315,
+    longitude: 77.2167,
     severity: "High",
     status: "Assigned",
     confidence: 94,
@@ -70,6 +73,8 @@ const seedReports = [
     city: "Delhi",
     ward: "Ward 09",
     location: "Lajpat Nagar Central Market",
+    latitude: 28.5662,
+    longitude: 77.2430,
     severity: "Medium",
     status: "Verified",
     confidence: 91,
@@ -88,6 +93,8 @@ const seedReports = [
     city: "Delhi",
     ward: "Zone 03",
     location: "ITO Signal",
+    latitude: 28.6270,
+    longitude: 77.2410,
     severity: "High",
     status: "Review",
     confidence: 87,
@@ -106,6 +113,8 @@ const seedReports = [
     city: "Bengaluru",
     ward: "Ward 18",
     location: "Indiranagar 12th Main",
+    latitude: 12.9716,
+    longitude: 77.6413,
     severity: "Medium",
     status: "Resolved",
     confidence: 96,
@@ -124,6 +133,8 @@ const seedReports = [
     city: "Mumbai",
     ward: "Ward 04",
     location: "Bandra West",
+    latitude: 19.0544,
+    longitude: 72.8400,
     severity: "Low",
     status: "Pending",
     confidence: 79,
@@ -142,8 +153,20 @@ const statusMeta = {
   Review: { color: "#8b5cf6", label: "AI Review" },
   Verified: { color: "#2563eb", label: "Verified" },
   Assigned: { color: "#0f766e", label: "Assigned" },
-  Resolved: { color: "#16a34a", label: "Resolved" }
+  Resolved: { color: "#16a34a", label: "Resolved" },
+  Declined: { color: "#ef4444", label: "Declined" }
 };
+
+function computeMapPosition(latitude, longitude) {
+  if (typeof latitude !== "number" || typeof longitude !== "number") {
+    return [18 + Math.floor(Math.random() * 68), 18 + Math.floor(Math.random() * 66)];
+  }
+
+  const x = 10 + (((longitude + 180) / 360) * 80);
+  const y = 10 + ((1 - ((latitude + 90) / 180)) * 80);
+
+  return [Math.min(88, Math.max(10, x)), Math.min(88, Math.max(10, y))];
+}
 
 function useLocalReports() {
   const [reports, setReports] = useState(() => {
@@ -166,6 +189,7 @@ function App() {
   const [showReportForm, setShowReportForm] = useState(false);
   const [city, setCity] = useState("Delhi");
   const [search, setSearch] = useState("");
+  const [feedbackMessage, setFeedbackMessage] = useState("");
 
   const filteredReports = useMemo(() => {
     return reports.filter((report) => {
@@ -187,9 +211,11 @@ function App() {
     };
   }, [reports]);
 
-  const submitReport = (payload) => {
+  const submitReport = async (payload) => {
     const category = categories.find((item) => item.id === payload.category);
+    const evaluation = await evaluateReport(payload);
     const now = Date.now();
+    const [x, y] = computeMapPosition(payload.latitude, payload.longitude);
     const newReport = {
       id: `CC-${Math.floor(3000 + Math.random() * 5999)}`,
       title: payload.title || `${category.label} reported`,
@@ -197,22 +223,26 @@ function App() {
       city: payload.city,
       ward: payload.ward,
       location: payload.location,
+      latitude: payload.latitude || null,
+      longitude: payload.longitude || null,
       severity: payload.severity,
-      status: "Review",
-      confidence: Math.floor(78 + Math.random() * 18),
-      reward: category.reward + (payload.severity === "High" ? 10 : payload.severity === "Medium" ? 4 : 0),
+      status: evaluation.status,
+      confidence: evaluation.confidence,
+      reward: evaluation.reward,
       reporter: "You",
       time: "just now",
-      x: 18 + Math.floor(Math.random() * 68),
-      y: 18 + Math.floor(Math.random() * 66),
+      x,
+      y,
       image: payload.image || "https://images.unsplash.com/photo-1569323111950-42fe84f6f103?auto=format&fit=crop&w=900&q=80",
-      createdAt: now
+      createdAt: now,
+      verificationReason: evaluation.reason
     };
     const next = [newReport, ...reports];
     setReports(next);
     setSelectedReport(newReport);
     setShowReportForm(false);
     setActiveView("citizen");
+    setFeedbackMessage(evaluation.approved ? "Report submitted and rewarded after successful verification." : evaluation.reason);
   };
 
   const updateStatus = (id, status) => {
@@ -233,6 +263,7 @@ function App() {
             selectedReport={selectedReport}
             setSelectedReport={setSelectedReport}
             onReport={() => setShowReportForm(true)}
+            feedbackMessage={feedbackMessage}
           />
         )}
         {activeView === "admin" && (
@@ -303,14 +334,15 @@ function Topbar({ city, setCity, search, setSearch, onReport }) {
   );
 }
 
-function CitizenView({ reports, stats, selectedReport, setSelectedReport, onReport }) {
+function CitizenView({ reports, stats, selectedReport, setSelectedReport, onReport, feedbackMessage }) {
   return (
     <section className="screen-grid">
+      {feedbackMessage && <div className="feedback-banner">{feedbackMessage}</div>}
       <div className="hero-panel">
         <div className="hero-copy">
           <span className="eyebrow"><ShieldCheck size={16} /> Citizen-powered civic intelligence</span>
           <h1>Report city problems. Earn Civic Coins. Help authorities act faster.</h1>
-          <p>Capture verified evidence for garbage, potholes, traffic violations, leakage, pollution and public safety problems.</p>
+          <p>Turn everyday civic observations into verified SDG impact stories for cleaner streets, safer roads, and smarter public services.</p>
           <div className="hero-actions">
             <button className="primary-btn large" onClick={onReport}><ImagePlus size={20} /> Submit New Report</button>
             <button className="ghost-btn"><Navigation size={19} /> View Nearby Issues</button>
@@ -334,7 +366,7 @@ function CitizenView({ reports, stats, selectedReport, setSelectedReport, onRepo
         <div className="section-heading">
           <div>
             <span className="eyebrow">Live city feed</span>
-            <h2>Latest verified signals</h2>
+            <h2>Latest civic signals</h2>
           </div>
           <button className="filter-btn"><Filter size={17} /> Filters</button>
         </div>
@@ -364,36 +396,44 @@ function CategoryStrip() {
 }
 
 function CityMap({ reports, selectedReport, setSelectedReport }) {
+  const defaultCenter = { latitude: 20.5937, longitude: 78.9629, zoom: 5 };
+  const reportCenter = selectedReport?.latitude && selectedReport?.longitude
+    ? { latitude: selectedReport.latitude, longitude: selectedReport.longitude, zoom: 15 }
+    : defaultCenter;
+
+  const bboxDelta = 0.02;
+  const minLat = reportCenter.latitude - bboxDelta;
+  const minLon = reportCenter.longitude - bboxDelta;
+  const maxLat = reportCenter.latitude + bboxDelta;
+  const maxLon = reportCenter.longitude + bboxDelta;
+
+  const mapSrc = `https://www.openstreetmap.org/export/embed.html?bbox=${minLon},${minLat},${maxLon},${maxLat}&layer=mapnik&marker=${reportCenter.latitude},${reportCenter.longitude}`;
+
   return (
     <section className="map-panel">
       <div className="section-heading compact">
         <div>
-          <span className="eyebrow">City heatmap</span>
-          <h2>Problem density by area</h2>
+          <span className="eyebrow">City map</span>
+          <h2>Verified report location</h2>
         </div>
         <span className="live-pill"><span /> Live</span>
       </div>
       <div className="city-map">
-        <div className="road r1" />
-        <div className="road r2" />
-        <div className="road r3" />
-        <div className="zone z1">Market</div>
-        <div className="zone z2">Metro</div>
-        <div className="zone z3">Civic Center</div>
-        {reports.map((report) => {
-          const meta = statusMeta[report.status];
-          return (
-            <button
-              key={report.id}
-              className={`map-pin ${selectedReport?.id === report.id ? "selected" : ""}`}
-              style={{ left: `${report.x}%`, top: `${report.y}%`, "--pin": meta.color }}
-              onClick={() => setSelectedReport(report)}
-              title={report.title}
-            >
-              <MapPin size={18} fill="currentColor" />
-            </button>
-          );
-        })}
+        <iframe
+          title="City map"
+          src={mapSrc}
+          frameBorder="0"
+          scrolling="no"
+          loading="lazy"
+          allowFullScreen
+        />
+      </div>
+      <div className="map-report-list">
+        {reports.map((report) => (
+          <button key={report.id} className={`map-report-pill ${selectedReport?.id === report.id ? 'active' : ''}`} onClick={() => setSelectedReport(report)}>
+            {report.title}
+          </button>
+        ))}
       </div>
     </section>
   );
@@ -403,12 +443,13 @@ function ReportDetails({ report }) {
   if (!report) return null;
   const category = categories.find((item) => item.id === report.category) || categories[0];
   const Icon = category.icon;
+  const reportStatusMeta = statusMeta[report.status] || statusMeta.Pending;
   return (
     <aside className="detail-panel">
       <img src={report.image} alt={report.title} />
       <div className="detail-body">
         <div className="detail-top">
-          <span className="status-chip" style={{ "--status": statusMeta[report.status].color }}>{statusMeta[report.status].label}</span>
+          <span className="status-chip" style={{ "--status": reportStatusMeta.color }}>{reportStatusMeta.label}</span>
           <span className="reward-chip"><Coins size={15} /> +{report.reward} CVC</span>
         </div>
         <h2>{report.title}</h2>
@@ -432,11 +473,12 @@ function ReportDetails({ report }) {
 function ReportCard({ report, onClick }) {
   const category = categories.find((item) => item.id === report.category) || categories[0];
   const Icon = category.icon;
+  const reportStatusMeta = statusMeta[report.status] || statusMeta.Pending;
   return (
     <button className="report-card" onClick={onClick}>
       <img src={report.image} alt="" />
       <div>
-        <span className="status-chip" style={{ "--status": statusMeta[report.status].color }}>{report.status}</span>
+        <span className="status-chip" style={{ "--status": reportStatusMeta.color }}>{reportStatusMeta.label}</span>
         <h3>{report.title}</h3>
         <p><MapPin size={14} /> {report.location}</p>
         <div className="card-footer">
@@ -512,7 +554,7 @@ function WalletView({ reports, stats }) {
         <div>
           <span className="eyebrow"><Wallet size={16} /> Civic wallet</span>
           <h1>{stats.rewards} CVC</h1>
-          <p>Solana devnet impact balance for verified civic reports.</p>
+          <p>Solana devnet impact balance for verified civic reports tied to SDG action.</p>
         </div>
         <div className="wallet-card">
           <span>Connected wallet</span>
@@ -556,10 +598,60 @@ function ReportModal({ onClose, onSubmit, city }) {
     category: "garbage",
     city: city === "All Cities" ? "Delhi" : city,
     ward: "Ward 11",
-    location: "Current GPS location",
+    location: "Requesting GPS location...",
     severity: "Medium",
-    image: ""
+    image: "",
+    latitude: null,
+    longitude: null
   });
+  const [locationStatus, setLocationStatus] = useState("Asking for device permission...");
+
+  const formatPlaceName = (data) => {
+    const address = data?.address || {};
+    const parts = [
+      address.neighbourhood,
+      address.suburb,
+      address.city_district,
+      address.city || address.town || address.village,
+      address.state,
+      address.country
+    ].filter(Boolean);
+
+    return parts.slice(0, 4).join(", ");
+  };
+
+  useEffect(() => {
+    if (!navigator.geolocation) {
+      setForm((prev) => ({ ...prev, location: "Location unavailable on this browser" }));
+      setLocationStatus("Geolocation is not supported in this browser.");
+      return;
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const { latitude, longitude } = position.coords;
+        setLocationStatus("Resolving nearby area...");
+
+        fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latitude}&lon=${longitude}`)
+          .then((response) => response.json())
+          .then((data) => {
+            const placeName = formatPlaceName(data) || `${latitude.toFixed(4)}°, ${longitude.toFixed(4)}°`;
+            setForm((prev) => ({ ...prev, location: placeName, latitude, longitude }));
+            setLocationStatus(`GPS ready · ${placeName}`);
+          })
+          .catch(() => {
+            const fallback = `${latitude.toFixed(4)}°, ${longitude.toFixed(4)}°`;
+            setForm((prev) => ({ ...prev, location: fallback, latitude, longitude }));
+            setLocationStatus(`GPS ready · ${fallback}`);
+          });
+      },
+      () => {
+        setForm((prev) => ({ ...prev, location: "Current GPS location" }));
+        setLocationStatus("Location permission was denied. You can still type in the area manually.");
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+    );
+  }, []);
 
   const handleImage = (event) => {
     const file = event.target.files?.[0];
@@ -594,12 +686,16 @@ function ReportModal({ onClose, onSubmit, city }) {
           <label>Category<select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>{categories.map((c) => <option value={c.id} key={c.id}>{c.label}</option>)}</select></label>
           <label>City<select value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })}><option>Delhi</option><option>Mumbai</option><option>Bengaluru</option></select></label>
           <label>Ward<input value={form.ward} onChange={(e) => setForm({ ...form, ward: e.target.value })} /></label>
-          <label className="wide">Location<input value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} /></label>
+          <label className="wide">
+            Location
+            <input value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} />
+            <small style={{ display: "block", marginTop: "6px", color: "#475569" }}>{locationStatus}</small>
+          </label>
           <label>Severity<select value={form.severity} onChange={(e) => setForm({ ...form, severity: e.target.value })}><option>Low</option><option>Medium</option><option>High</option></select></label>
         </div>
         <div className="modal-note">
           <LocateFixed size={17} />
-          AI checks category match, duplicate location, unsafe content and privacy blur before rewards are released.
+          AI checks category match, duplicate location, unsafe content and privacy blur before Civic Coins are released.
         </div>
         <button className="primary-btn large" type="submit"><Coins size={19} /> Submit and estimate reward</button>
       </form>
