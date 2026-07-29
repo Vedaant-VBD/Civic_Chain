@@ -20,7 +20,7 @@ npm run dev
 ```
 
 Run the backend and frontend in separate terminals. The Vite app proxies `/api/*`
-requests to the Express server on `http://127.0.0.1:4000`.
+requests to the Express server on `http://127.0.0.1:4001`.
 
 ## Authentication setup
 
