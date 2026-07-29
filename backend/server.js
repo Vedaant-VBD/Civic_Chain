@@ -9,6 +9,13 @@ import authRoutes from "./routes/authRoutes.js";
 import { errorHandler, notFound } from "./middleware/errorMiddleware.js";
 import { verifyInitialReport, verifyResolution } from "./utils/verificationRules.js";
 import { getDatabaseDiagnostics } from "./config/db.js";
+import {
+  processNewReport,
+  processResolution,
+  processFollowUps,
+  processInsights,
+  getAgentTrail
+} from "./agents/orchestrator.js";
 
 export const app = express();
 const defaultAllowedOrigins = [
@@ -36,8 +43,14 @@ app.use("/api", rateLimit({ windowMs: 15 * 60 * 1000, limit: 300, standardHeader
 app.get('/', (req, res) => {
   res.json({
     status: 'ok',
-    service: 'civicchain-verifier',
+    service: 'civicchain-agentic-ai',
     endpoint: '/api/verify-report',
+    agenticEndpoints: {
+      processReport: '/api/agent/process-report',
+      agentLogs: '/api/agent/logs/:reportId',
+      insights: '/api/agent/insights',
+      followUp: '/api/agent/follow-up'
+    },
     auth: '/api/auth'
   });
 });
@@ -53,6 +66,7 @@ app.get('/api/db-health', async (req, res) => {
 
 app.use('/api/auth', authRoutes);
 
+// ── Legacy verification endpoints (kept for backward compat) ────────
 app.post('/api/verify-report', (req, res) => {
   const result = verifyInitialReport(req.body || {});
   console.log(JSON.stringify({ type: "report-verification", ...result.diagnostics, approved: result.approved }));
@@ -64,13 +78,86 @@ app.post('/api/verify-resolution', (req, res) => {
   res.json(verifyResolution(req.body || {}));
 });
 
+// ── Agentic AI endpoints ────────────────────────────────────────────
+
+/**
+ * POST /api/agent/process-report
+ * Run the full agentic pipeline on a new civic report.
+ * Agents: CitizenAssistant → Verification → Routing
+ */
+app.post('/api/agent/process-report', async (req, res) => {
+  try {
+    const report = req.body || {};
+    if (!report.id) {
+      report.id = `CC-${Math.floor(3000 + Math.random() * 5999)}`;
+    }
+    const result = await processNewReport(report);
+    console.log(JSON.stringify({
+      type: "agentic-pipeline",
+      reportId: report.id,
+      approved: result.approved,
+      agents: result.agentTrail.length,
+      pipelineMs: result.pipelineMs
+    }));
+    res.json(result);
+  } catch (error) {
+    console.error("[Agentic Pipeline Error]", error);
+    res.status(500).json({ error: "Agentic pipeline failed", message: error.message });
+  }
+});
+
+/**
+ * GET /api/agent/logs/:reportId
+ * Fetch the full agent decision trail for a specific report.
+ */
+app.get('/api/agent/logs/:reportId', async (req, res) => {
+  try {
+    const trail = await getAgentTrail(req.params.reportId);
+    res.json({ reportId: req.params.reportId, trail });
+  } catch (error) {
+    console.error("[Agent Logs Error]", error);
+    res.status(500).json({ error: "Failed to fetch agent logs", message: error.message });
+  }
+});
+
+/**
+ * POST /api/agent/insights
+ * Run the Admin Insights Agent on a set of reports.
+ */
+app.post('/api/agent/insights', async (req, res) => {
+  try {
+    const { reports = [] } = req.body;
+    const insights = await processInsights(reports);
+    res.json(insights);
+  } catch (error) {
+    console.error("[Insights Error]", error);
+    res.status(500).json({ error: "Insights generation failed", message: error.message });
+  }
+});
+
+/**
+ * POST /api/agent/follow-up
+ * Run the Follow-Up Agent on stale reports.
+ */
+app.post('/api/agent/follow-up', async (req, res) => {
+  try {
+    const { reports = [] } = req.body;
+    const stale = reports.filter(r => !["Resolved", "Declined"].includes(r.status));
+    const results = await processFollowUps(stale);
+    res.json({ processed: results.length, results });
+  } catch (error) {
+    console.error("[Follow-Up Error]", error);
+    res.status(500).json({ error: "Follow-up processing failed", message: error.message });
+  }
+});
+
 app.use(notFound);
 app.use(errorHandler);
 
 const port = process.env.PORT || 4001;
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const server = app.listen(port, () => {
-    console.log(`Backend AI service running on http://localhost:${port}`);
+    console.log(`Backend Agentic AI service running on http://localhost:${port}`);
   });
 
   server.on("error", (error) => {
