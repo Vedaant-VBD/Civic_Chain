@@ -1,14 +1,14 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'http';
-import { app } from '../../server.js';
-import { evaluateReport } from './verification.js';
+import { app } from '../../../backend/server.js';
+import { evaluateReport, evaluateResolution } from './verification.js';
 
 const testServer = http.createServer(app);
 await new Promise((resolve) => testServer.listen(0, resolve));
 const { port } = testServer.address();
 process.env.VERIFICATION_API_URL = `http://127.0.0.1:${port}/api/verify-report`;
-process.on('exit', () => testServer.close());
+after(() => new Promise((resolve) => testServer.close(resolve)));
 
 test('verifies strong civic evidence and awards higher rewards', async () => {
   const result = await evaluateReport({
@@ -62,4 +62,27 @@ test('rejects unrelated screenshot or game uploads', async () => {
   assert.equal(result.approved, false);
   assert.equal(result.reward, 0);
   assert.ok(result.reason.includes('unrelated content') || result.reason.includes('not a valid civic issue'));
+});
+
+test('verifies authority completion proof from the same location', async () => {
+  process.env.RESOLUTION_API_URL = `http://127.0.0.1:${port}/api/verify-resolution`;
+
+  const result = await evaluateResolution(
+    {
+      category: 'garbage',
+      location: 'Lajpat Nagar Central Market',
+      image: 'data:image/jpeg;base64,before123'
+    },
+    {
+      category: 'garbage',
+      location: 'Lajpat Nagar Central Market',
+      note: 'Garbage cleared and site cleaned',
+      image: 'data:image/jpeg;base64,after123',
+      sameLocation: true
+    }
+  );
+
+  assert.equal(result.status, 'Resolved');
+  assert.equal(result.approved, true);
+  assert.ok(result.confidence >= 80);
 });

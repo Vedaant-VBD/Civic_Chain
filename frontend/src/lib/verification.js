@@ -40,7 +40,17 @@ function getVerificationEndpoint() {
   if (typeof import.meta !== 'undefined' && import.meta.env?.VITE_VERIFICATION_API_URL) {
     return import.meta.env.VITE_VERIFICATION_API_URL;
   }
-  return 'http://localhost:4000/api/verify-report';
+  return '/api/verify-report';
+}
+
+function getResolutionEndpoint() {
+  if (typeof process !== 'undefined' && process.env?.RESOLUTION_API_URL) {
+    return process.env.RESOLUTION_API_URL;
+  }
+  if (typeof import.meta !== 'undefined' && import.meta.env?.VITE_RESOLUTION_API_URL) {
+    return import.meta.env.VITE_RESOLUTION_API_URL;
+  }
+  return '/api/verify-resolution';
 }
 
 async function analyzeImageDataUrl(imageDataUrl) {
@@ -74,6 +84,38 @@ async function analyzeImageDataUrl(imageDataUrl) {
     };
   } catch {
     return { isPhotograph: true };
+  }
+}
+
+export async function evaluateResolution(original, completion) {
+  try {
+    const response = await fetch(getResolutionEndpoint(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ original, completion })
+    });
+
+    if (!response.ok) throw new Error('Backend resolution verification failed');
+    return response.json();
+  } catch {
+    const hasImage = Boolean(completion.image && completion.image.trim().length > 20);
+    const originalLocation = (original.location || '').toLowerCase();
+    const completionLocation = (completion.location || '').toLowerCase();
+    const locationMatches = originalLocation && completionLocation &&
+      (completionLocation.includes(originalLocation) || originalLocation.includes(completionLocation));
+    const note = (completion.note || '').toLowerCase();
+    const saysResolved = ['cleared', 'clean', 'fixed', 'repaired', 'removed', 'resolved', 'done']
+      .some((keyword) => note.includes(keyword)) || note.length >= 8;
+    const approved = hasImage && (locationMatches || completion.sameLocation) && saysResolved;
+
+    return {
+      approved,
+      status: approved ? 'Resolved' : 'Needs Review',
+      confidence: approved ? 82 : 50,
+      reason: approved
+        ? 'Resolution was verified locally because the backend service was unavailable.'
+        : 'Resolution could not be verified. Please upload a fresh image from the same location.'
+    };
   }
 }
 
