@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "cd frontend && vite --host 127.0.0.1 --configLoader runner",
     "dev:server": "node backend/server.js",
-    "test": "node --test frontend/src/lib/verification.test.js",
+    "test": "node --test frontend/src/lib/verification.test.js backend/tests/agentic.test.js",
     "build": "cd frontend && vite build --configLoader runner",
     "preview": "cd frontend && vite preview --host 127.0.0.1 --configLoader runner"
   },

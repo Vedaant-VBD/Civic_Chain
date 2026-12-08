@@ -5,73 +5,67 @@
  *
  *   Report submitted
  *     → CitizenAssistant checks completeness
- *     → If incomplete → return suggestions
- *     → VerificationAgent validates quality
- *     → If declined → return decline reason
- *     → RoutingAgent assigns authority
+ *     → VerificationAgent validates quality, CV & duplicates
+ *     → If approved → RoutingAgent assigns authority (HashMap O(1))
  *     → Returns full agent trail
  *
- * Each step is autonomous — agents decide and act independently.
- * The orchestrator simply passes data between them and collects
- * the full decision trail.
+ *   Completion submitted
+ *     → ResolutionAgent runs Haversine GPS + ORB/RANSAC CV + rule checks
+ *
+ *   Follow-Up check
+ *     → MinHeap priority queue orders active reports by earliest SLA deadline
+ *     → FollowUpAgent evaluates wait / reminder / escalation
  */
 
 import ReportVerificationAgent from "./reportVerificationAgent.js";
-import CitizenAssistantAgent   from "./citizenAssistantAgent.js";
-import RoutingAgent            from "./routingAgent.js";
-import FollowUpAgent           from "./followUpAgent.js";
-import ResolutionAgent         from "./resolutionAgent.js";
-import AdminInsightsAgent      from "./adminInsightsAgent.js";
+import CitizenAssistantAgent from "./citizenAssistantAgent.js";
+import RoutingAgent from "./routingAgent.js";
+import FollowUpAgent from "./followUpAgent.js";
+import ResolutionAgent from "./resolutionAgent.js";
+import AdminInsightsAgent from "./adminInsightsAgent.js";
+import { prioritizeFollowUpQueue } from "./aiEngine.js";
 import { recordDecision, getReportTrail } from "./agentMemory.js";
 
-// Singleton agent instances
-const verificationAgent  = new ReportVerificationAgent();
-const citizenAssistant   = new CitizenAssistantAgent();
-const routingAgent       = new RoutingAgent();
-const followUpAgent      = new FollowUpAgent();
-const resolutionAgent    = new ResolutionAgent();
+const verificationAgent = new ReportVerificationAgent();
+const citizenAssistant = new CitizenAssistantAgent();
+const routingAgent = new RoutingAgent();
+const followUpAgent = new FollowUpAgent();
+const resolutionAgent = new ResolutionAgent();
 const adminInsightsAgent = new AdminInsightsAgent();
 
 /**
  * Process a new report through the full agentic pipeline.
- * Returns the final report state + complete agent activity trail.
  */
 export async function processNewReport(report) {
   const trail = [];
   const startTime = Date.now();
 
-  // Log orchestrator start
   await recordDecision({
-    reportId:   report.id,
-    agent:      "Orchestrator",
-    action:     "pipeline_start",
-    decision:   { reportId: report.id },
-    thinking:   ["Starting agentic pipeline for new report", `Report: "${report.title}" (${report.category})`],
-    reason:     "New report received. Initiating autonomous agent pipeline.",
+    reportId: report.id,
+    agent: "Orchestrator",
+    action: "pipeline_start",
+    decision: { reportId: report.id },
+    thinking: ["Starting agentic pipeline for new report", `Report: "${report.title}" (${report.category})`],
+    reason: "New report received. Initiating autonomous agent pipeline.",
     confidence: 100,
     nextAction: "citizen_assistant_check",
-    metadata:   { title: report.title, category: report.category }
+    metadata: { title: report.title, category: report.category }
   });
 
-  // ── Step 1: Citizen Assistant checks completeness ──
+  // Step 1: Citizen Assistant checks completeness
   const assistResult = await citizenAssistant.process(report);
   trail.push(assistResult);
 
-  if (assistResult.needsHelp) {
-    // Report is incomplete — return suggestions but still verify what we have
-    // (Agentic behavior: don't just reject, try to help)
-  }
-
-  // ── Step 2: Verification Agent validates ──
+  // Step 2: Verification Agent validates quality, CV, and duplicates
   const verifyResult = await verificationAgent.process(report);
   trail.push(verifyResult);
 
   let finalStatus = verifyResult.status;
-  let finalConfidence = verifyResult.confidence;
+  const finalConfidence = verifyResult.confidence;
   let assignedTo = "Not assigned";
   let routeResult = null;
 
-  // ── Step 3: If approved, Routing Agent assigns authority ──
+  // Step 3: If approved, Routing Agent assigns authority
   if (verifyResult.approved) {
     routeResult = await routingAgent.process(report);
     trail.push(routeResult);
@@ -79,49 +73,45 @@ export async function processNewReport(report) {
     finalStatus = "Assigned";
   }
 
-  // Log orchestrator completion
   const elapsed = Date.now() - startTime;
   await recordDecision({
-    reportId:   report.id,
-    agent:      "Orchestrator",
-    action:     "pipeline_complete",
-    decision:   { status: finalStatus, approved: verifyResult.approved, agentsRun: trail.length },
-    thinking:   [
+    reportId: report.id,
+    agent: "Orchestrator",
+    action: "pipeline_complete",
+    decision: { status: finalStatus, approved: verifyResult.approved, agentsRun: trail.length },
+    thinking: [
       `Pipeline completed in ${elapsed}ms`,
-      `Agents activated: ${trail.map(t => t.agent).join(" → ")}`,
+      `Agents activated: ${trail.map((t) => t.agent).join(" → ")}`,
       `Final decision: ${finalStatus}`,
       `Confidence: ${finalConfidence}%`
     ],
-    reason:     `Agentic pipeline completed. ${trail.length} agents processed the report autonomously.`,
+    reason: `Agentic pipeline completed. ${trail.length} agents processed the report autonomously.`,
     confidence: finalConfidence,
     nextAction: verifyResult.approved ? "monitor_progress" : "await_citizen_update",
-    metadata:   { elapsedMs: elapsed }
+    metadata: { elapsedMs: elapsed }
   });
 
   return {
-    // Report state updates
-    status:            finalStatus,
-    confidence:        finalConfidence,
-    reward:            verifyResult.reward,
-    approved:          verifyResult.approved,
-    reason:            verifyResult.reason,
+    status: finalStatus,
+    confidence: finalConfidence,
+    reward: verifyResult.reward,
+    approved: verifyResult.approved,
+    reason: verifyResult.reason,
     predictedCategory: verifyResult.predictedCategory,
     assignedTo,
-
-    // Citizen assistance info (if applicable)
+    assignedAuthorityEmail: routeResult?.assignedAuthorityEmail || null,
+    cvAnalysis: verifyResult.cvAnalysis || null,
+    duplicateWarning: verifyResult.duplicateWarning || null,
     citizenAssistance: assistResult.needsHelp ? {
-      missing:     assistResult.missing,
+      missing: assistResult.missing,
       suggestions: assistResult.suggestions
     } : null,
-
-    // Routing info (if applicable)
     routing: routeResult ? {
       department: routeResult.department,
-      zone:       routeResult.zone,
-      priority:   routeResult.priority
+      zone: routeResult.zone,
+      priority: routeResult.priority,
+      distanceKm: routeResult.distanceKm ?? null
     } : null,
-
-    // Full agent activity trail
     agentTrail: trail,
     pipelineMs: elapsed
   };
@@ -139,13 +129,23 @@ export async function processResolution(original, completion) {
 }
 
 /**
- * Run follow-up checks on a batch of reports.
+ * Run follow-up checks on a batch of reports prioritized by a Min-Heap (earliest SLA deadline first).
  */
-export async function processFollowUps(reports) {
+export async function processFollowUps(reports = []) {
+  const prioritized = prioritizeFollowUpQueue(reports);
   const results = [];
-  for (const report of reports) {
+
+  for (const entry of prioritized) {
+    const { report, deadlineMs } = entry;
     const result = await followUpAgent.process(report);
-    results.push({ reportId: report.id, ...result });
+    results.push({
+      reportId: report.id,
+      title: report.title,
+      severity: report.severity,
+      assignedTo: report.assignedTo,
+      deadlineAt: new Date(deadlineMs).toISOString(),
+      ...result
+    });
   }
   return results;
 }

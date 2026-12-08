@@ -3,7 +3,7 @@
  *
  * Autonomously monitors report progress and decides whether to
  * wait, send a reminder, or escalate based on how long a report
- * has been stale relative to its severity.
+ * has been stale relative to its severity SLA threshold.
  */
 
 import { evaluateFollowUp } from "./aiEngine.js";
@@ -25,7 +25,7 @@ export default class FollowUpAgent {
     });
 
     await recordDecision({
-      reportId:   report.id,
+      reportId:   report.id || "unknown-report",
       agent:      this.name,
       action:     result.action,
       decision:   { action: result.action, ageHours: result.ageHours, staleHours: result.staleHours },
@@ -33,20 +33,21 @@ export default class FollowUpAgent {
       reason:     result.reason,
       confidence: result.confidence,
       nextAction: result.nextAction,
-      metadata:   { threshold: result.threshold }
+      metadata:   { threshold: result.threshold, nextDeadlineAt: result.nextDeadlineAt }
     });
 
     return {
-      agent:      this.name,
-      action:     result.action,
-      reason:     result.reason,
-      thinking:   result.thinking,
-      ageHours:   result.ageHours,
-      staleHours: result.staleHours,
-      threshold:  result.threshold,
-      nextAction: result.nextAction,
-      confidence: result.confidence,
-      timestamp:  new Date().toISOString()
+      agent:          this.name,
+      action:         result.action,
+      reason:         result.reason,
+      thinking:       result.thinking,
+      ageHours:       result.ageHours,
+      staleHours:     result.staleHours,
+      threshold:      result.threshold,
+      nextDeadlineAt: result.nextDeadlineAt,
+      nextAction:     result.nextAction,
+      confidence:     result.confidence,
+      timestamp:      new Date().toISOString()
     };
   }
 }

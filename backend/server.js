@@ -36,7 +36,7 @@ const allowedOrigins = [
 
 app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
 app.use(cors({ origin: allowedOrigins, credentials: true }));
-app.use(express.json({ limit: '5mb' }));
+app.use(express.json({ limit: '10mb' }));
 app.use(cookieParser());
 app.use("/api", rateLimit({ windowMs: 15 * 60 * 1000, limit: 300, standardHeaders: "draft-7", legacyHeaders: false }));
 
@@ -47,6 +47,7 @@ app.get('/', (req, res) => {
     endpoint: '/api/verify-report',
     agenticEndpoints: {
       processReport: '/api/agent/process-report',
+      verifyResolution: '/api/agent/verify-resolution',
       agentLogs: '/api/agent/logs/:reportId',
       insights: '/api/agent/insights',
       followUp: '/api/agent/follow-up'
@@ -84,10 +85,17 @@ app.post('/api/verify-resolution', (req, res) => {
  * POST /api/agent/process-report
  * Run the full agentic pipeline on a new civic report.
  * Agents: CitizenAssistant → Verification → Routing
+ * Also handles { type: "resolution", original, completion } for backward compatibility.
  */
 app.post('/api/agent/process-report', async (req, res) => {
   try {
-    const report = req.body || {};
+    const body = req.body || {};
+    if (body.type === "resolution") {
+      const result = await processResolution(body.original || {}, body.completion || {});
+      return res.json(result);
+    }
+
+    const report = { ...body };
     if (!report.id) {
       report.id = `CC-${Math.floor(3000 + Math.random() * 5999)}`;
     }
@@ -103,6 +111,30 @@ app.post('/api/agent/process-report', async (req, res) => {
   } catch (error) {
     console.error("[Agentic Pipeline Error]", error);
     res.status(500).json({ error: "Agentic pipeline failed", message: error.message });
+  }
+});
+
+/**
+ * POST /api/agent/verify-resolution
+ * Run the Resolution Agent on authority completion proof
+ * (Haversine GPS proximity + OpenCV ORB/RANSAC Homography + rule checks).
+ */
+app.post('/api/agent/verify-resolution', async (req, res) => {
+  try {
+    const { original = {}, completion = {} } = req.body || {};
+    const result = await processResolution(original, completion);
+    console.log(JSON.stringify({
+      type: "agentic-resolution",
+      reportId: original.id || "unknown",
+      approved: result.approved,
+      status: result.status,
+      hasGeo: Boolean(result.geoVerification),
+      hasCv: Boolean(result.cvVerification)
+    }));
+    res.json(result);
+  } catch (error) {
+    console.error("[Resolution Agent Error]", error);
+    res.status(500).json({ error: "Resolution verification failed", message: error.message });
   }
 });
 
@@ -137,14 +169,24 @@ app.post('/api/agent/insights', async (req, res) => {
 
 /**
  * POST /api/agent/follow-up
- * Run the Follow-Up Agent on stale reports.
+ * Run the Follow-Up Agent on open reports ordered by Min-Heap SLA deadlines.
  */
 app.post('/api/agent/follow-up', async (req, res) => {
   try {
     const { reports = [] } = req.body;
-    const stale = reports.filter(r => !["Resolved", "Declined"].includes(r.status));
-    const results = await processFollowUps(stale);
-    res.json({ processed: results.length, results });
+    const active = reports.filter((r) => !["Resolved", "Declined"].includes(r.status));
+    const results = await processFollowUps(active);
+    const escalatedCount = results.filter((r) => r.action === "escalate_to_admin").length;
+    const reminderCount = results.filter((r) => r.action === "send_reminder").length;
+    const waitingCount = results.filter((r) => r.action === "wait").length;
+    res.json({
+      processed: results.length,
+      escalatedCount,
+      reminderCount,
+      waitingCount,
+      scheduler: "MinHeap Priority Queue (O(log n) SLA ordering)",
+      results
+    });
   } catch (error) {
     console.error("[Follow-Up Error]", error);
     res.status(500).json({ error: "Follow-up processing failed", message: error.message });

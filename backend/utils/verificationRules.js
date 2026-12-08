@@ -1,3 +1,5 @@
+import { evaluateGpsProximity } from "./algorithms.js";
+
 export const categoryKeywords = {
   garbage: ["garbage", "trash", "litter", "dump", "waste", "bin", "rubbish", "debris"],
   pothole: ["pothole", "crack", "hole", "sinkhole", "bump", "cavity", "pavement", "asphalt", "road"],
@@ -112,23 +114,33 @@ export function verifyResolution({ original = {}, completion = {} }) {
     completionLocation &&
     (completionLocation.includes(originalLocation) || originalLocation.includes(completionLocation))
   );
+  const geo = evaluateGpsProximity(original, completion, 150);
+  const gpsFailed = geo.available && geo.withinTolerance === false;
+  const gpsPassed = geo.available && geo.withinTolerance === true;
+  const locationValid = gpsPassed || (!gpsFailed && (locationMatches || Boolean(completion.sameLocation)));
+
   const categoryMatches = normalizeText(original.category) === normalizeText(completion.category || original.category);
   const note = normalizeText(completion.note);
   const saysResolved = scoreText(note, resolutionKeywords) >= 1 || note.length >= 8;
-  const approved = imageEvidence && categoryMatches && (locationMatches || Boolean(completion.sameLocation)) && saysResolved;
+  const approved = imageEvidence && categoryMatches && locationValid && saysResolved;
 
   return {
     approved,
     status: approved ? "Resolved" : "Needs Review",
-    confidence: approved ? 88 : 54,
+    confidence: approved ? (gpsPassed ? 92 : 88) : 54,
+    geoVerification: geo.available ? geo : null,
     reason: approved
-      ? "Completion evidence matches the assigned issue location and indicates the problem was cleared."
+      ? gpsPassed
+        ? `Completion evidence verified via Haversine GPS proximity (${geo.distanceMeters}m) and indicates the problem was cleared.`
+        : "Completion evidence matches the assigned issue location and indicates the problem was cleared."
       : !imageEvidence
         ? "Completion requires a fresh image from the authority."
-        : !categoryMatches
-          ? "The completion evidence does not match the assigned issue category."
-          : !(locationMatches || completion.sameLocation)
-            ? "The completion evidence does not appear to be from the assigned location."
-            : "The completion note does not clearly indicate the issue was resolved."
+        : gpsFailed
+          ? `Completion GPS coordinates are ${geo.distanceMeters}m from the reported issue (allowed ≤ ${geo.allowedRadiusMeters}m).`
+          : !categoryMatches
+            ? "The completion evidence does not match the assigned issue category."
+            : !locationValid
+              ? "The completion evidence does not appear to be from the assigned location."
+              : "The completion note does not clearly indicate the issue was resolved."
   };
 }
